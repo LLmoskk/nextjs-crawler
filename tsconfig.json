@@ -1,0 +1,3 @@
+{
+  "extends": "@nextjs-crawler/config/tsconfig.base.json"
+}
