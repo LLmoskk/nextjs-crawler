@@ -26,6 +26,7 @@ import {
 	getTask,
 	touchTask,
 } from "@/lib/crawler/session-store";
+import { extractPageContent } from "@/lib/crawler/content-extractor";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -36,7 +37,7 @@ const systemPrompt = `
 
 规则：
 1. 优先使用最少步骤完成导航与提取。
-2. 遇到登录、扫码、验证码、二次验证时，必须调用 requestUserLogin 工具并停止继续操作。
+2. 只有在页面明确出现登录表单、密码框、验证码输入框、扫码登录弹层，或正文被登录墙阻断时，才调用 requestUserLogin 工具并停止继续操作。不要因为正文、评论、按钮文案里提到“登录”就暂停。
 3. 不要在不确定时盲点危险按钮，不要提交支付或删除类操作。
 4. 页面完成后调用 extractPageContent 工具，再用中文简短总结结果。
 5. 点击、输入前先尽量根据稳定 selector 描述目标。
@@ -194,7 +195,7 @@ async function inspectForLogin(
 }
 
 async function buildResult(task: CrawlTask): Promise<BrowserResultData> {
-	const pageSummary = await task.runtime.summarizePage();
+	const pageSummary = await task.runtime.summarizePage(extractPageContent);
 
 	return {
 		taskId: task.id,
@@ -202,6 +203,7 @@ async function buildResult(task: CrawlTask): Promise<BrowserResultData> {
 		finalUrl: pageSummary.finalUrl,
 		title: pageSummary.title,
 		contentText: pageSummary.contentText,
+		contentMode: pageSummary.contentMode,
 		snapshot: pageSummary.snapshot,
 		steps: [...task.steps],
 	};

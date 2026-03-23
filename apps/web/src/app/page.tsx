@@ -56,6 +56,28 @@ function renderValue(value: unknown) {
 	}
 }
 
+function getContentModeLabel(contentMode: BrowserResultData["contentMode"]) {
+	switch (contentMode) {
+		case "article":
+			return "文章正文";
+		case "main":
+			return "主内容区域";
+		case "fallback":
+			return "页面文本回退";
+	}
+}
+
+function getContentModeDescription(contentMode: BrowserResultData["contentMode"]) {
+	switch (contentMode) {
+		case "article":
+			return "已使用通用正文算法提取文章主体。";
+		case "main":
+			return "未识别到稳定文章结构，已回退到页面主内容区域。";
+		case "fallback":
+			return "正文识别失败，当前展示的是页面文本回退结果。";
+	}
+}
+
 export default function Home() {
 	const [url, setUrl] = useState("");
 	const [taskId, setTaskId] = useState<string | null>(null);
@@ -68,7 +90,8 @@ export default function Home() {
 		useState<BrowserLoginRequiredData | null>(null);
 	const [result, setResult] = useState<BrowserResultData | null>(null);
 
-	const { messages, sendMessage, status, stop } = useChat<CrawlerUIMessage>({
+	const { messages, sendMessage, setMessages, status, stop } =
+		useChat<CrawlerUIMessage>({
 		transport: new DefaultChatTransport({
 			api: "/api/chat",
 		}),
@@ -118,7 +141,7 @@ export default function Home() {
 		onError: (error) => {
 			toast.error(error.message);
 		},
-	});
+		});
 
 	const canStart = status === "ready" && url.trim().length > 0;
 	const canResume =
@@ -137,6 +160,7 @@ export default function Home() {
 			return;
 		}
 
+		setMessages([]);
 		setTaskId(null);
 		setBrowserStatus(null);
 		setLatestScreenshot(null);
@@ -317,11 +341,13 @@ export default function Home() {
 
 						<div className="overflow-hidden border border-foreground/10 bg-muted/20">
 							{latestScreenshot?.imageUrl ? (
-								<img
-									alt={latestScreenshot.label ?? "Browser screenshot"}
-									className="h-auto w-full object-cover"
-									src={latestScreenshot.imageUrl}
-								/>
+								<div className="h-[28rem] overflow-auto">
+									<img
+										alt={latestScreenshot.label ?? "Browser screenshot"}
+										className="h-auto w-full object-top"
+										src={latestScreenshot.imageUrl}
+									/>
+								</div>
 							) : (
 								<div className="flex min-h-72 items-center justify-center p-6 text-muted-foreground text-xs">
 									暂无浏览器截图
@@ -353,11 +379,19 @@ export default function Home() {
 								</div>
 
 								<div className="grid gap-2">
-									<div className="font-medium text-muted-foreground text-xs uppercase tracking-[0.2em]">
-										内容
+									<div className="flex items-center justify-between gap-3">
+										<div className="font-medium text-muted-foreground text-xs uppercase tracking-[0.2em]">
+											内容
+										</div>
+										<div className="text-muted-foreground text-xs">
+											{getContentModeLabel(result.contentMode)}
+										</div>
+									</div>
+									<div className="text-muted-foreground text-xs">
+										{getContentModeDescription(result.contentMode)}
 									</div>
 									<div className="max-h-72 overflow-y-auto whitespace-pre-wrap border border-foreground/10 p-3 text-sm">
-										{result.contentText || "没有提取到正文文本。"}
+										{result.contentText || "没有提取到可用页面文本。"}
 									</div>
 								</div>
 

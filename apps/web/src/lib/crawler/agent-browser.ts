@@ -5,7 +5,13 @@ export interface PageSummary {
 	finalUrl: string;
 	title: string;
 	contentText: string;
+	contentMode: "article" | "main" | "fallback";
 	snapshot: string;
+}
+
+interface ExtractedPageContent {
+	contentText: string;
+	contentMode: "article" | "main" | "fallback";
 }
 
 function toId() {
@@ -113,64 +119,139 @@ export class AgentBrowserRuntime {
 	async evaluate<T>(expression: string) {
 		const result = await this.execute<{ result: T }>({
 			action: "evaluate",
-			expression,
+			script: expression,
 		});
 
 		return result.result;
 	}
 
-	async summarizePage(): Promise<PageSummary> {
-		const [finalUrl, title, snapshot, contentText] = await Promise.all([
+	async content() {
+		const result = await this.execute<{ html: string }>({
+			action: "content",
+		});
+
+		return result.html;
+	}
+
+	async summarizePage(
+		extractContent: (html: string, url: string) => ExtractedPageContent,
+	): Promise<PageSummary> {
+		const [finalUrl, title, snapshot, html] = await Promise.all([
 			this.getUrl(),
 			this.getTitle(),
 			this.snapshot(),
-			this.evaluate<string>(
-				`(() => {
-          const body = document.body?.innerText ?? "";
-          return body.slice(0, 12000);
-        })()`,
-			),
+			this.content(),
 		]);
+		const { contentText, contentMode } = extractContent(html, finalUrl);
 
 		return {
 			finalUrl,
 			title,
 			snapshot,
 			contentText,
+			contentMode,
 		};
 	}
 
 	async detectLoginSignals() {
-		const [url, title, text] = await Promise.all([
+		const [url, title, signal] = await Promise.all([
 			this.getUrl(),
 			this.getTitle(),
-			this.evaluate<string>(
+			this.evaluate<{
+				text: string;
+				hasPasswordField: boolean;
+				hasCaptchaField: boolean;
+				hasLoginButton: boolean;
+				hasLoginForm: boolean;
+				hasAuthOverlay: boolean;
+				hasQrAuthHint: boolean;
+				hasContentLockHint: boolean;
+			}>(
 				`(() => {
-          const body = document.body?.innerText ?? "";
-          return body.slice(0, 4000);
+          const text = document.body?.innerText?.slice(0, 4000) ?? "";
+          const selectors = (items) =>
+            items.some((selector) => document.querySelector(selector));
+          const hasPasswordField = Boolean(
+            document.querySelector('input[type="password"]'),
+          );
+          const hasCaptchaField = selectors([
+            'input[name*="captcha" i]',
+            'input[id*="captcha" i]',
+            'input[placeholder*="验证码" i]',
+            'input[name*="verify" i]',
+            'input[id*="verify" i]',
+            'input[autocomplete="one-time-code"]',
+          ]);
+          const hasLoginButton = Array.from(
+            document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]'),
+          ).some((element) => {
+            const label = (element.textContent || element.getAttribute('value') || '').replace(/\\s+/g, ' ').trim();
+            return /^(登录|立即登录|去登录|扫码登录|sign in|log in|login)$/i.test(label);
+          });
+          const hasLoginForm = Array.from(document.forms).some((form) => {
+            const formText = form.innerText?.replace(/\\s+/g, ' ').trim() ?? '';
+            const hasPassword = Boolean(form.querySelector('input[type="password"]'));
+            const hasCredentialField = Boolean(
+              form.querySelector('input[type="email"], input[type="tel"], input[name*="user" i], input[name*="login" i], input[autocomplete="username"]'),
+            );
+            return hasPassword || (hasCredentialField && /(登录|sign in|log in|login)/i.test(formText));
+          });
+          const hasAuthOverlay = selectors([
+            '[class*="login-modal" i]',
+            '[class*="signin-modal" i]',
+            '[class*="auth-modal" i]',
+            '[class*="login-dialog" i]',
+            '[class*="login-popup" i]',
+            '[data-login]',
+            '[data-signin]',
+          ]);
+          const hasQrAuthHint = Array.from(document.querySelectorAll('img, canvas, [class*="qr" i], [class*="qrcode" i]')).some((element) => {
+            const label = [
+              element.getAttribute?.('alt') ?? '',
+              element.getAttribute?.('aria-label') ?? '',
+              element.getAttribute?.('title') ?? '',
+              element.className ?? '',
+            ].join(' ');
+            return /(二维码|扫码|qrcode|qr code)/i.test(label);
+          });
+          const hasContentLockHint =
+            /(登录后查看|登录后可见|请登录后查看|登录阅读全文|登录查看更多|continue reading after sign in|sign in to continue)/i.test(text);
+
+          return {
+            text,
+            hasPasswordField,
+            hasCaptchaField,
+            hasLoginButton,
+            hasLoginForm,
+            hasAuthOverlay,
+            hasQrAuthHint,
+            hasContentLockHint,
+          };
         })()`,
 			),
 		]);
 
-		const haystack = `${url}\n${title}\n${text}`.toLowerCase();
-		const matched = [
-			"login",
-			"log in",
-			"sign in",
-			"扫码",
-			"登录",
-			"验证码",
-			"verify",
-			"2fa",
-			"two-factor",
-			"authenticator",
-		].some((keyword) => haystack.includes(keyword));
+		const titleSuggestsAuth =
+			/(登录|扫码|sign in|log in|login|verify|验证码|二次验证|2fa)/i.test(title) &&
+			/(login|signin|auth|passport|account|verify|captcha|oauth|sso)/i.test(url);
+		const matched =
+			signal.hasPasswordField ||
+			signal.hasCaptchaField ||
+			signal.hasLoginForm ||
+			signal.hasQrAuthHint ||
+			(signal.hasLoginButton && (signal.hasAuthOverlay || signal.hasQrAuthHint)) ||
+			(signal.hasContentLockHint &&
+				(signal.hasLoginButton ||
+					signal.hasPasswordField ||
+					signal.hasCaptchaField ||
+					signal.hasAuthOverlay ||
+					titleSuggestsAuth));
 
 		return {
 			matched,
 			url,
 			title,
-			text,
+			text: signal.text,
 		};
 	}
 

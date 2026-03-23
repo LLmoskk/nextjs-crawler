@@ -47,6 +47,7 @@ export interface BrowserResultData {
 	finalUrl: string;
 	title: string;
 	contentText: string;
+	contentMode: "article" | "main" | "fallback";
 	snapshot: string;
 	steps: string[];
 }
